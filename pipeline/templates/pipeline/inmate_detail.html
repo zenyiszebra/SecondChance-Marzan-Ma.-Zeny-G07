@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% block title %}{{ inmate.full_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h2 class="mb-0">Inmate file</h2>
+  <div>
+    <a class="btn btn-outline-secondary" href="{% url 'pipeline:inmate_list' %}"><i class="bi bi-arrow-left me-1"></i>Back to list</a>
+    {% if can_edit %}
+      <a class="btn btn-sc" href="{% url 'pipeline:inmate_edit' inmate.pk %}"><i class="bi bi-pencil-fill me-1"></i>Edit</a>
+      <a class="btn btn-outline-danger" href="{% url 'pipeline:inmate_delete' inmate.pk %}"><i class="bi bi-trash-fill me-1"></i>Delete</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="id-badge mb-4" data-tilt="5">
+  <div class="id-photo"><i class="bi bi-person-fill"></i></div>
+  <div class="id-body">
+    <div class="id-label">Inmate no.</div>
+    <div class="id-number">{{ inmate.inmate_number }}</div>
+    <h3 class="mt-2 mb-1">{{ inmate.full_name }}</h3>
+    <span class="badge {% if inmate.status == 'released' %}bg-success{% else %}role-badge{% endif %}">{{ inmate.get_status_display }}</span>
+    <div class="row mt-3 small">
+      <div class="col-sm-6 mb-2"><div class="id-label">Date of birth</div>{{ inmate.date_of_birth|date:"F d, Y" }}</div>
+      <div class="col-sm-6 mb-2"><div class="id-label">Sentence</div>{{ inmate.sentence_start|date:"M d, Y" }} to {{ inmate.sentence_end|date:"M d, Y" }}</div>
+      <div class="col-sm-6 mb-2"><div class="id-label">Added by</div>{{ inmate.created_by.username }} on {{ inmate.created_at|date:"M d, Y" }}</div>
+      <div class="col-sm-6 mb-2"><div class="id-label">Notes</div>{{ inmate.notes|default:"-" }}</div>
+    </div>
+  </div>
+  <div class="id-barcode" aria-hidden="true"></div>
+</div>
+
+<h4 class="mb-1">Rehabilitation pipeline</h4>
+<p class="text-muted">{{ done_count }} of {{ stage_count }} stages completed ({{ inmate.progress_percent }}%). Click a cell door to lift or lower its bars.</p>
+<div class="progress mb-4" style="height:14px">
+  <div class="progress-bar sc-bar" data-width="{{ inmate.progress_percent }}" style="width: {{ inmate.progress_percent }}%"></div>
+</div>
+
+<div class="row g-3">
+  {% for s in stages %}
+    <div class="col-md-6 col-lg-4">
+      <div class="cell-door {% if s.record.status == 'completed' %}is-open{% elif s.record.status == 'in_progress' %}is-half{% endif %}" data-tilt="6">
+        <div class="cell-content">
+          <div class="d-flex justify-content-between align-items-start">
+            <h6 class="mb-2">{{ forloop.counter }}. {{ s.label }}</h6>
+            {% if s.record.status == 'completed' %}<i class="bi bi-unlock-fill cell-icon"></i>{% elif s.record.status == 'in_progress' %}<i class="bi bi-key-fill cell-icon"></i>{% else %}<i class="bi bi-lock-fill cell-icon"></i>{% endif %}
+          </div>
+          {% if s.record %}
+            <span class="badge {% if s.record.status == 'completed' %}bg-success{% elif s.record.status == 'in_progress' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ s.record.get_status_display }}</span>
+            <p class="small mt-2 mb-1">Hours: {{ s.record.hours_completed }}</p>
+            {% if s.record.completed_on %}<p class="small mb-1">Completed: {{ s.record.completed_on|date:"M d, Y" }}</p>{% endif %}
+            {% if s.record.remarks %}<p class="small text-muted mb-1">{{ s.record.remarks }}</p>{% endif %}
+            <p class="small text-muted mb-2">Recorded by {{ s.record.recorded_by.username }}</p>
+            {% if can_edit %}
+              <a class="btn btn-sm btn-outline-secondary" href="{% url 'pipeline:progress_edit' s.record.pk %}">Edit</a>
+              <a class="btn btn-sm btn-outline-danger" href="{% url 'pipeline:progress_delete' s.record.pk %}">Delete</a>
+            {% endif %}
+          {% else %}
+            <p class="text-muted small">Not recorded yet.</p>
+            {% if can_edit %}<a class="btn btn-sm btn-sc" href="{% url 'pipeline:progress_create' inmate.pk %}?stage={{ s.value }}">Record stage</a>{% endif %}
+          {% endif %}
+        </div>
+        <div class="cell-bars" aria-hidden="true"></div>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

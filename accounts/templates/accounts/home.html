@@ -1,14 +1,28 @@
 {% extends 'base.html' %}
-{% block title %}Home{% endblock %}
+{% block title %}Welcome{% endblock %}
 {% block content %}
-<div class="p-5 mb-4 bg-white rounded-3 shadow-sm">
-  <h1 class="display-5 fw-bold">SecondChance: Breaking Beyond the Bars</h1>
-  <p class="fs-5 text-muted">
-    A rehabilitation progress tracking system. Correctional staff record each inmate's progress
-    through six rehabilitation stages, and the system turns it into a measurable Readiness Score
-    for release-preparation decisions.
-  </p>
-  <a class="btn btn-sc btn-lg me-2" href="{% url 'accounts:login' %}">Log in</a>
-  <a class="btn btn-outline-secondary btn-lg" href="{% url 'accounts:register' %}">Create an account</a>
-</div>
+<section class="gate-scene hero-scene">
+  <div class="gate-reveal">
+    <p class="eyebrow mb-2">Rehabilitation progress tracking</p>
+    <h1 class="display-5">SecondChance: <span>Breaking Beyond the Bars</span></h1>
+    <p class="lead mt-3">
+      Staff record each inmate's progress through six rehabilitation stages, and the system turns it
+      into a measurable Readiness Score for release-preparation decisions.
+    </p>
+    <div class="d-flex flex-wrap gap-2 justify-content-center mt-4">
+      <a class="btn btn-sc btn-lg" href="{% url 'accounts:login' %}">Log in</a>
+      <a class="btn btn-outline-light btn-lg" href="{% url 'accounts:register' %}">Create an account</a>
+    </div>
+    <ul class="stage-chips">
+      <li>Initial Assessment</li><li>Education</li><li>Skills Training</li>
+      <li>Counseling</li><li>Work Program</li><li>Release Preparation</li>
+    </ul>
+  </div>
+  <div class="gate" title="Click to open the gate">
+    <div class="gate-door gate-left"><div class="bars"></div></div>
+    <div class="gate-door gate-right"><div class="bars"></div></div>
+    <button type="button" class="padlock" aria-label="Unlock the gate"></button>
+    <span class="padlock-hint">Move your mouse, then click the lock</span>
+  </div>
+</section>
 {% endblock %}
