@@ -1,5 +1,12 @@
+import io
+from datetime import date
+
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from PIL import Image
+
+from pipeline.models import Inmate
 
 from .models import User
 
@@ -138,3 +145,53 @@ class ProfileTests(TestCase):
         response = self.client.get(reverse('accounts:profile'))
         self.assertContains(response, 'staff1@example.com')
         self.assertNotContains(response, 'staff2@example.com')
+
+
+class UserAdminGuardTests(TestCase):
+    """PD2 issue ISS-03: users who own records are deactivated, not deleted."""
+
+    def setUp(self):
+        User.objects.create_superuser('boss', 'boss@example.com', PASSWORD)
+        self.client.login(username='boss', password=PASSWORD)
+
+    def test_user_with_records_cannot_be_deleted_in_admin(self):
+        staff = make_user('staff1')
+        Inmate.objects.create(
+            inmate_number='SC-001', first_name='Juan', last_name='Dela Cruz',
+            date_of_birth=date(1990, 1, 1), sentence_start=date(2024, 1, 1),
+            sentence_end=date(2030, 1, 1), created_by=staff,
+        )
+        url = reverse('admin:accounts_user_delete', args=[staff.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 403)
+        self.assertTrue(User.objects.filter(pk=staff.pk).exists())
+
+    def test_user_without_records_can_still_be_deleted(self):
+        staff = make_user('staff2')
+        url = reverse('admin:accounts_user_delete', args=[staff.pk])
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 302)
+        self.assertFalse(User.objects.filter(pk=staff.pk).exists())
+
+    def test_deactivate_action_keeps_the_user(self):
+        staff = make_user('staff3')
+        self.client.post(
+            reverse('admin:accounts_user_changelist'),
+            {'action': 'deactivate_users', '_selected_action': [staff.pk], 'index': 0},
+        )
+        staff.refresh_from_db()
+        self.assertFalse(staff.is_active)
+
+
+class ProfilePhotoTests(TestCase):
+    def test_gif_photo_is_rejected(self):
+        make_user('staff1')
+        self.client.login(username='staff1', password=PASSWORD)
+        buffer = io.BytesIO()
+        Image.new('RGB', (2, 2)).save(buffer, 'GIF')
+        upload = SimpleUploadedFile('photo.gif', buffer.getvalue(), content_type='image/gif')
+        response = self.client.post(reverse('accounts:profile_edit'), {
+            'first_name': 'A', 'last_name': 'B', 'email': 'a@example.com',
+            'profile_photo': upload,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'JPEG, PNG, or WebP')

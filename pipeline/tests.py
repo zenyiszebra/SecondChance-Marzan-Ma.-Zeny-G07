@@ -1,7 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import patch
 
-from django.test import TestCase
+from django.db import IntegrityError, transaction
+from django.template.loader import render_to_string
+from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
 
@@ -193,3 +197,216 @@ class ProgressAccessTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(ProgressRecord.objects.count(), 1)
+
+
+# ---------------------------------------------------------------------------
+# PD3 hardening tests
+# ---------------------------------------------------------------------------
+
+class ErrorPageTests(TestCase):
+    def test_unknown_url_uses_custom_404_page(self):
+        response = self.client.get('/this-page-does-not-exist/')
+        self.assertEqual(response.status_code, 404)
+        self.assertTemplateUsed(response, '404.html')
+        self.assertContains(response, 'This page could not be found', status_code=404)
+
+    def test_invalid_inmate_id_returns_custom_404_not_500(self):
+        make_user('staff1')
+        self.client.login(username='staff1', password=PASSWORD)
+        for url in (
+            reverse('pipeline:inmate_detail', args=[999999]),
+            reverse('pipeline:inmate_edit', args=[999999]),
+            reverse('pipeline:progress_delete', args=[999999]),
+            '/pipeline/inmates/not-a-number/',
+        ):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 404, url)
+            self.assertTemplateUsed(response, '404.html')
+
+    def test_500_page_renders_without_a_request(self):
+        html = render_to_string('500.html')
+        self.assertIn('Something went wrong', html)
+
+
+class SecurityTests(TestCase):
+    def setUp(self):
+        self.owner = make_user('owner')
+        self.other = make_user('other')
+        self.inmate = make_inmate(self.owner)
+        self.record = make_record(self.inmate, self.owner)
+
+    def test_other_staff_cannot_open_edit_pages_by_changing_the_id(self):
+        self.client.login(username='other', password=PASSWORD)
+        urls = [
+            reverse('pipeline:inmate_edit', args=[self.inmate.pk]),
+            reverse('pipeline:inmate_delete', args=[self.inmate.pk]),
+            reverse('pipeline:progress_create', args=[self.inmate.pk]),
+            reverse('pipeline:progress_edit', args=[self.record.pk]),
+            reverse('pipeline:progress_delete', args=[self.record.pk]),
+        ]
+        for url in urls:
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+
+    def test_other_staff_cannot_change_a_record_by_posting_to_its_id(self):
+        self.client.login(username='other', password=PASSWORD)
+        self.client.post(
+            reverse('pipeline:inmate_edit', args=[self.inmate.pk]),
+            form_data(inmate_number='SC-001', first_name='Hacked'),
+        )
+        self.inmate.refresh_from_db()
+        self.assertEqual(self.inmate.first_name, 'Juan')
+
+    def test_reviewer_cannot_edit_by_typing_the_url(self):
+        make_user('rev', role=User.Role.REVIEWER)
+        self.client.login(username='rev', password=PASSWORD)
+        response = self.client.post(
+            reverse('pipeline:inmate_edit', args=[self.inmate.pk]),
+            form_data(inmate_number='SC-001', first_name='Hacked'),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.inmate.refresh_from_db()
+        self.assertEqual(self.inmate.first_name, 'Juan')
+
+    def test_delete_page_only_confirms_and_other_methods_are_refused(self):
+        self.client.login(username='owner', password=PASSWORD)
+        url = reverse('pipeline:inmate_delete', args=[self.inmate.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertTrue(Inmate.objects.filter(pk=self.inmate.pk).exists())
+        self.assertEqual(self.client.delete(url).status_code, 405)
+        self.assertTrue(Inmate.objects.filter(pk=self.inmate.pk).exists())
+
+    def test_post_without_csrf_token_is_rejected(self):
+        client = Client(enforce_csrf_checks=True)
+        client.login(username='owner', password=PASSWORD)
+        response = client.post(reverse('pipeline:inmate_delete', args=[self.inmate.pk]))
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Inmate.objects.filter(pk=self.inmate.pk).exists())
+
+
+class ValidationTests(TestCase):
+    def setUp(self):
+        self.staff = make_user('staff1')
+        self.inmate = make_inmate(self.staff)
+        self.client.login(username='staff1', password=PASSWORD)
+        self.create_url = reverse('pipeline:inmate_create')
+        self.stage_url = reverse('pipeline:progress_create', args=[self.inmate.pk])
+
+    def stage_data(self, **extra):
+        data = {'stage': 'education', 'status': 'in_progress', 'hours_completed': 10}
+        data.update(extra)
+        return data
+
+    def test_future_date_of_birth_is_rejected(self):
+        future = (timezone.localdate() + timedelta(days=30)).isoformat()
+        response = self.client.post(self.create_url, form_data(date_of_birth=future))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Date of birth must be in the past')
+        self.assertEqual(Inmate.objects.count(), 1)
+
+    def test_bad_inmate_number_format_is_rejected(self):
+        response = self.client.post(self.create_url, form_data(inmate_number='bad number!'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Use 3 to 20 letters, numbers, or dashes')
+        self.assertEqual(Inmate.objects.count(), 1)
+
+    def test_error_message_is_shown_when_a_form_is_invalid(self):
+        response = self.client.post(self.create_url, form_data(sentence_end='2020-01-01'))
+        self.assertContains(response, 'The inmate was not saved')
+
+    def test_success_message_is_shown_after_saving(self):
+        response = self.client.post(self.create_url, form_data(), follow=True)
+        self.assertContains(response, 'Pedro Reyes was added')
+
+    def test_hours_above_the_limit_are_rejected(self):
+        response = self.client.post(self.stage_url, self.stage_data(hours_completed=5001))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+    def test_negative_hours_are_rejected(self):
+        response = self.client.post(self.stage_url, self.stage_data(hours_completed=-5))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+    def test_future_completion_date_is_rejected(self):
+        future = (timezone.localdate() + timedelta(days=5)).isoformat()
+        response = self.client.post(
+            self.stage_url, self.stage_data(status='completed', completed_on=future)
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'cannot be in the future')
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+    def test_completion_date_before_sentence_start_is_rejected(self):
+        response = self.client.post(
+            self.stage_url, self.stage_data(status='completed', completed_on='2023-06-01')
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'cannot be before the sentence start')
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+    def test_completion_date_needs_completed_status(self):
+        response = self.client.post(self.stage_url, self.stage_data(completed_on='2025-01-01'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Only completed stages can have a completion date')
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+
+class DatabaseConstraintTests(TestCase):
+    """The database refuses bad data even when the forms are bypassed."""
+
+    def setUp(self):
+        self.owner = make_user('owner')
+        self.inmate = make_inmate(self.owner)
+
+    def test_database_rejects_sentence_end_before_start(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                make_inmate(
+                    self.owner, number='SC-002',
+                    sentence_start=date(2025, 1, 1), sentence_end=date(2024, 1, 1),
+                )
+
+    def test_database_rejects_a_duplicate_stage(self):
+        make_record(self.inmate, self.owner)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                make_record(self.inmate, self.owner)
+
+    def test_database_rejects_completed_stage_without_a_date(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                make_record(self.inmate, self.owner, status='completed')
+
+    def test_database_rejects_hours_above_the_limit(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                make_record(self.inmate, self.owner, hours_completed=5001)
+
+
+class DuplicateSubmissionTests(TestCase):
+    def setUp(self):
+        self.staff = make_user('staff1')
+        self.inmate = make_inmate(self.staff)
+        self.client.login(username='staff1', password=PASSWORD)
+        self.url = reverse('pipeline:progress_create', args=[self.inmate.pk])
+        self.data = {'stage': 'education', 'status': 'in_progress', 'hours_completed': 3}
+
+    def test_integrity_error_is_reported_instead_of_crashing(self):
+        with patch.object(ProgressRecord, 'save', side_effect=IntegrityError):
+            response = self.client.post(self.url, self.data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already recorded')
+        self.assertEqual(ProgressRecord.objects.count(), 0)
+
+    def test_post_redirects_so_a_refresh_cannot_save_twice(self):
+        response = self.client.post(self.url, self.data)
+        self.assertRedirects(response, self.inmate.get_absolute_url())
+        self.client.get(self.inmate.get_absolute_url())  # a refresh is only a GET
+        self.assertEqual(ProgressRecord.objects.count(), 1)
+
+    def test_saving_a_stage_also_updates_the_inmate_in_one_transaction(self):
+        before = self.inmate.updated_at
+        self.client.post(self.url, self.data)
+        self.inmate.refresh_from_db()
+        self.assertEqual(ProgressRecord.objects.count(), 1)
+        self.assertGreater(self.inmate.updated_at, before)
