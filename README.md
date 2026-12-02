@@ -60,8 +60,44 @@ python manage.py migrate
 python manage.py createsuperuser      # becomes the Admin account
 python manage.py runserver
 ```
-Open http://127.0.0.1:8000/. Run the tests with `python manage.py test accounts pipeline`
-(the database user needs permission to create a test database).
+Open http://127.0.0.1:8000/.
+
+## Running the tests
+```bash
+python manage.py test
+```
+This runs every test in `accounts/tests.py` and `pipeline/tests.py`. All of them must pass
+(`OK` at the end). Django creates a temporary test database, so the database user needs
+permission to create a database. If your Supabase user cannot, run the tests against a throwaway
+SQLite file instead (nothing in `.env` changes):
+
+```bash
+set DATABASE_URL=sqlite:///test_db.sqlite3          # Windows (macOS/Linux: export DATABASE_URL=...)
+python manage.py test
+```
+
+What the tests cover: valid and invalid input, login required, blocked access to another user's
+records, role checks, CSRF, POST-only deletes, custom 404 page, database constraints, and
+duplicate-submission handling.
+
+## Hardening (Project Development 3)
+No new features. The existing features were made harder to break:
+- **Validation:** server-side rules in forms and models, plus database `CheckConstraint`s
+  (sentence end after start, hours 0 to 5000, completion date only on completed stages).
+- **Error pages:** custom `404.html` and `500.html` in `templates/`. These show only when
+  `DJANGO_DEBUG=False` in `.env` (the default). Invalid IDs return 404, never a crash.
+- **Access control:** every view needs login, roles are checked in the view, and staff can reach
+  only their own records by ID. Deleting needs a confirmation page and a POST with a CSRF token.
+- **Data integrity:** saves that touch more than one table use `transaction.atomic()`, forms
+  redirect after POST, and double-clicks are blocked in the browser and handled on the server.
+- **PD2 issue ISS-03:** users who own records cannot be deleted in Admin. Use the
+  "Deactivate selected users" action instead.
+
+## Troubleshooting
+- **Cannot connect to the database:** open the Supabase dashboard and wait until the project
+  status is Healthy (a free project pauses or becomes Unhealthy), then run the command again.
+- **To see the custom 404 page locally:** set `DJANGO_DEBUG=False` in `.env`, then run
+  `python manage.py runserver --insecure` so the CSS still loads.
 
 ## Main pages
 `/` home, `/register/`, `/login/`, `/dashboard/` (role redirect), `/profile/`,
