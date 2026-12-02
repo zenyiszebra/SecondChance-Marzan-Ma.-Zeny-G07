@@ -5,6 +5,7 @@ from django.core.files.uploadedfile import UploadedFile
 from .models import User
 
 MAX_PHOTO_MB = 2
+ALLOWED_PHOTO_FORMATS = ('JPEG', 'PNG', 'WEBP')
 
 
 class BootstrapFormMixin:
@@ -72,6 +73,11 @@ class ProfileForm(BootstrapFormMixin, forms.ModelForm):
 
     def clean_profile_photo(self):
         photo = self.cleaned_data.get('profile_photo')
-        if isinstance(photo, UploadedFile) and photo.size > MAX_PHOTO_MB * 1024 * 1024:
-            raise forms.ValidationError(f'Photo must be {MAX_PHOTO_MB} MB or smaller.')
+        if isinstance(photo, UploadedFile):
+            if photo.size > MAX_PHOTO_MB * 1024 * 1024:
+                raise forms.ValidationError(f'Photo must be {MAX_PHOTO_MB} MB or smaller.')
+            # forms.ImageField has already opened the file with Pillow and checked it is a real image.
+            image_format = getattr(getattr(photo, 'image', None), 'format', None)
+            if image_format not in ALLOWED_PHOTO_FORMATS:
+                raise forms.ValidationError('Photo must be a JPEG, PNG, or WebP image.')
         return photo
