@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, RegexValidator
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
@@ -12,7 +12,15 @@ class Inmate(models.Model):
         RELEASED = 'released', 'Released'
 
     inmate_number = models.CharField(
-        max_length=20, unique=True, help_text='Unique ID, for example SC-2026-001.'
+        max_length=20,
+        unique=True,
+        help_text='Unique ID, for example SC-2026-001.',
+        validators=[
+            RegexValidator(
+                r'^[A-Za-z0-9][A-Za-z0-9-]{2,19}$',
+                'Use 3 to 20 letters, numbers, or dashes (for example SC-2026-001).',
+            )
+        ],
     )
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
@@ -29,6 +37,13 @@ class Inmate(models.Model):
 
     class Meta:
         ordering = ['last_name', 'first_name']
+        constraints = [
+            # Same rule as clean(), enforced by the database even if a form is bypassed.
+            models.CheckConstraint(
+                condition=models.Q(sentence_end__gt=models.F('sentence_start')),
+                name='inmate_sentence_end_after_start',
+            ),
+        ]
 
     def clean(self):
         errors = {}
@@ -91,7 +106,19 @@ class ProgressRecord(models.Model):
     class Meta:
         ordering = ['inmate', 'created_at']
         constraints = [
-            models.UniqueConstraint(fields=['inmate', 'stage'], name='unique_stage_per_inmate')
+            models.UniqueConstraint(fields=['inmate', 'stage'], name='unique_stage_per_inmate'),
+            models.CheckConstraint(
+                condition=models.Q(hours_completed__lte=5000),
+                name='progress_hours_max_5000',
+            ),
+            # A stage has a completion date if and only if it is completed.
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(status='completed') & models.Q(completed_on__isnull=False))
+                    | (~models.Q(status='completed') & models.Q(completed_on__isnull=True))
+                ),
+                name='progress_completed_date_matches_status',
+            ),
         ]
 
     def clean(self):
