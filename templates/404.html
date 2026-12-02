@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Page not found{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-8 col-lg-6 text-center py-5">
+    <h1 class="display-1 fw-bold">404</h1>
+    <h2 class="mb-3">This page could not be found</h2>
+    <p class="text-muted">The address may be mistyped, or the record may not exist or may not be yours to open.</p>
+    <a class="btn btn-sc" href="{% url 'accounts:home' %}">Back to home</a>
+    {% if user.is_authenticated %}
+      <a class="btn btn-outline-secondary" href="{% url 'pipeline:inmate_list' %}">Inmate records</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
