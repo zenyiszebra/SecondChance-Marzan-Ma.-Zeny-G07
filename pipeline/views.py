@@ -1,6 +1,8 @@
 from django.contrib import messages
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_http_methods
 
 from accounts.decorators import role_required
 from accounts.models import User
@@ -36,7 +38,13 @@ def can_edit_inmate(user, inmate):
     )
 
 
+def touch_inmate(inmate):
+    """Bump the inmate's updated_at whenever one of its stage records changes."""
+    inmate.save(update_fields=['updated_at'])
+
+
 @role_required(*ALL_ROLES)
+@require_http_methods(['GET'])
 def inmate_list(request):
     query = request.GET.get('q', '').strip()
     inmates = visible_inmates(request.user)
@@ -62,15 +70,22 @@ def inmate_list(request):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def inmate_create(request):
     if request.method == 'POST':
         form = InmateForm(request.POST)
         if form.is_valid():
             inmate = form.save(commit=False)
             inmate.created_by = request.user
-            inmate.save()
-            messages.success(request, f'{inmate.full_name} was added.')
-            return redirect(inmate)
+            try:
+                with transaction.atomic():
+                    inmate.save()
+            except IntegrityError:
+                # Two people saved the same inmate number at the same moment.
+                form.add_error('inmate_number', 'This inmate number is already in use.')
+            else:
+                messages.success(request, f'{inmate.full_name} was added.')
+                return redirect(inmate)
         messages.error(request, 'The inmate was not saved. Please fix the errors below.')
     else:
         form = InmateForm()
@@ -78,6 +93,7 @@ def inmate_create(request):
 
 
 @role_required(*ALL_ROLES)
+@require_http_methods(['GET'])
 def inmate_detail(request, pk):
     inmate = get_object_or_404(visible_inmates(request.user), pk=pk)
     records = {r.stage: r for r in inmate.records.select_related('recorded_by')}
@@ -96,14 +112,20 @@ def inmate_detail(request, pk):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def inmate_edit(request, pk):
     inmate = get_object_or_404(editable_inmates(request.user), pk=pk)
     if request.method == 'POST':
         form = InmateForm(request.POST, instance=inmate)
         if form.is_valid():
-            form.save()
-            messages.success(request, f'{inmate.full_name} was updated.')
-            return redirect(inmate)
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error('inmate_number', 'This inmate number is already in use.')
+            else:
+                messages.success(request, f'{inmate.full_name} was updated.')
+                return redirect(inmate)
         messages.error(request, 'Changes were not saved. Please fix the errors below.')
     else:
         form = InmateForm(instance=inmate)
@@ -111,11 +133,14 @@ def inmate_edit(request, pk):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def inmate_delete(request, pk):
+    # GET only shows the confirmation page. Nothing is deleted unless the form is POSTed.
     inmate = get_object_or_404(editable_inmates(request.user), pk=pk)
     if request.method == 'POST':
         name = inmate.full_name
-        inmate.delete()
+        with transaction.atomic():
+            inmate.delete()
         messages.success(request, f'{name} was deleted.')
         return redirect('pipeline:inmate_list')
     return render(request, 'pipeline/inmate_confirm_delete.html', {'inmate': inmate})
@@ -131,6 +156,7 @@ def get_record_or_404(user, pk):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def progress_create(request, inmate_pk):
     inmate = get_object_or_404(editable_inmates(request.user), pk=inmate_pk)
     record = ProgressRecord(inmate=inmate)
@@ -139,9 +165,22 @@ def progress_create(request, inmate_pk):
         if form.is_valid():
             saved = form.save(commit=False)
             saved.recorded_by = request.user
-            saved.save()
-            messages.success(request, f'{saved.get_stage_display()} was recorded for {inmate.full_name}.')
-            return redirect(inmate)
+            try:
+                with transaction.atomic():
+                    saved.save()
+                    touch_inmate(inmate)
+            except IntegrityError:
+                # The same stage was saved a moment ago (for example a double click).
+                form.add_error(
+                    None,
+                    'This stage was already recorded for this inmate. '
+                    'Reload the page and edit that record instead.',
+                )
+            else:
+                messages.success(
+                    request, f'{saved.get_stage_display()} was recorded for {inmate.full_name}.'
+                )
+                return redirect(inmate)
         messages.error(request, 'The stage was not saved. Please fix the errors below.')
     else:
         form = ProgressForm(instance=record, initial={'stage': request.GET.get('stage')})
@@ -150,14 +189,21 @@ def progress_create(request, inmate_pk):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def progress_edit(request, pk):
     record = get_record_or_404(request.user, pk)
     if request.method == 'POST':
         form = ProgressForm(request.POST, instance=record)
         if form.is_valid():
-            form.save()
-            messages.success(request, f'{record.get_stage_display()} was updated.')
-            return redirect(record.inmate)
+            try:
+                with transaction.atomic():
+                    form.save()
+                    touch_inmate(record.inmate)
+            except IntegrityError:
+                form.add_error(None, 'The stage could not be saved. Reload the page and try again.')
+            else:
+                messages.success(request, f'{record.get_stage_display()} was updated.')
+                return redirect(record.inmate)
         messages.error(request, 'Changes were not saved. Please fix the errors below.')
     else:
         form = ProgressForm(instance=record)
@@ -166,12 +212,15 @@ def progress_edit(request, pk):
 
 
 @role_required(*WRITE_ROLES)
+@require_http_methods(['GET', 'POST'])
 def progress_delete(request, pk):
     record = get_record_or_404(request.user, pk)
     if request.method == 'POST':
         inmate = record.inmate
         label = record.get_stage_display()
-        record.delete()
+        with transaction.atomic():
+            record.delete()
+            touch_inmate(inmate)
         messages.success(request, f'{label} record was deleted.')
         return redirect(inmate)
     return render(request, 'pipeline/progress_confirm_delete.html', {'record': record})

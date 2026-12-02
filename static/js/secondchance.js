@@ -310,3 +310,19 @@
     sfx.hover();
   });
 })();
+
+// Stop double submits: disable submit buttons of POST forms once the form is sent.
+(function () {
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.method || form.method.toLowerCase() !== 'post') { return; }
+    var buttons = form.querySelectorAll('button[type="submit"]');
+    setTimeout(function () {
+      buttons.forEach(function (b) { b.disabled = true; });
+    }, 0);
+  });
+  // Coming back with the browser Back button should not leave buttons disabled.
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; });
+  });
+})();
