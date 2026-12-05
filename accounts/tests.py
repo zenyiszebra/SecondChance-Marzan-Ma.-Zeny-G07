@@ -8,7 +8,7 @@ from PIL import Image
 
 from pipeline.models import Inmate
 
-from .models import User
+from .models import ProfilePhoto, User
 
 PASSWORD = 'S3cure-Pass!word'
 
@@ -195,3 +195,40 @@ class ProfilePhotoTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'JPEG, PNG, or WebP')
+
+    def _png(self, name='photo.png'):
+        buffer = io.BytesIO()
+        Image.new('RGB', (4, 4), 'red').save(buffer, 'PNG')
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type='image/png')
+
+    def _post_photo(self, **extra):
+        data = {'first_name': 'A', 'last_name': 'B', 'email': 'a@example.com'}
+        data.update(extra)
+        return self.client.post(reverse('accounts:profile_edit'), data)
+
+    def test_png_photo_is_saved_in_the_database_and_served(self):
+        user = make_user('staff1')
+        self.client.login(username='staff1', password=PASSWORD)
+        self.assertEqual(self._post_photo(profile_photo=self._png()).status_code, 302)
+        photo = ProfilePhoto.objects.get(user=user)
+        self.assertEqual(photo.content_type, 'image/png')
+        response = self.client.get(reverse('accounts:profile_photo', args=[user.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'image/png')
+        self.assertEqual(response.content[:4], b'\x89PNG')
+
+    def test_photo_can_be_replaced_and_removed(self):
+        user = make_user('staff1')
+        self.client.login(username='staff1', password=PASSWORD)
+        self._post_photo(profile_photo=self._png())
+        self._post_photo(profile_photo=self._png('again.png'))
+        self.assertEqual(ProfilePhoto.objects.filter(user=user).count(), 1)
+        self._post_photo(remove_photo='on')
+        self.assertFalse(ProfilePhoto.objects.filter(user=user).exists())
+
+    def test_photo_needs_login_and_missing_photo_is_404(self):
+        user = make_user('staff1')
+        url = reverse('accounts:profile_photo', args=[user.pk])
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.login(username='staff1', password=PASSWORD)
+        self.assertEqual(self.client.get(url).status_code, 404)

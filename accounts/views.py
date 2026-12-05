@@ -2,13 +2,15 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
 from django.db.models import Count
-from django.shortcuts import redirect, render
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET
 
 from pipeline.models import Inmate, ProgressRecord
 
 from .decorators import role_required
 from .forms import LoginForm, ProfileForm, RegisterForm
-from .models import User
+from .models import ProfilePhoto, User
 
 
 def home(request):
@@ -104,6 +106,15 @@ def reviewer_dashboard(request):
 @login_required
 def profile_view(request):
     return render(request, 'accounts/profile.html')
+
+
+@login_required
+@require_GET
+def profile_photo(request, pk):
+    photo = get_object_or_404(ProfilePhoto, user_id=pk)
+    response = HttpResponse(bytes(photo.data), content_type=photo.content_type)
+    response['Cache-Control'] = 'private, no-cache'
+    return response
 
 
 @login_required
