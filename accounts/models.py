@@ -29,11 +29,13 @@ class User(AbstractUser):
             )
         ],
     )
-    profile_photo = models.ImageField(upload_to='profile_photos/', blank=True, null=True)
-
     objects = SecondChanceUserManager()
 
     REQUIRED_FIELDS = ['email']
+
+    @property
+    def has_photo(self):
+        return ProfilePhoto.objects.filter(user_id=self.pk).exists()
 
     @property
     def dashboard_url_name(self):
@@ -45,3 +47,16 @@ class User(AbstractUser):
 
     def __str__(self):
         return f'{self.username} ({self.get_role_display()})'
+
+
+class ProfilePhoto(models.Model):
+    """The profile picture lives in the database, so it survives redeploys on hosts
+    whose disk is wiped (such as Render's free tier)."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='photo')
+    data = models.BinaryField()
+    content_type = models.CharField(max_length=20)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'Photo of {self.user.username}'

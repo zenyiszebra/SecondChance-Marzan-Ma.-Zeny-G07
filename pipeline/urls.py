@@ -13,4 +13,9 @@ urlpatterns = [
     path('inmates/<int:inmate_pk>/progress/new/', views.progress_create, name='progress_create'),
     path('progress/<int:pk>/edit/', views.progress_edit, name='progress_edit'),
     path('progress/<int:pk>/delete/', views.progress_delete, name='progress_delete'),
+    path('inmates/<int:inmate_pk>/behavior/new/', views.behavior_create, name='behavior_create'),
+    path('behavior/<int:pk>/edit/', views.behavior_edit, name='behavior_edit'),
+    path('behavior/<int:pk>/delete/', views.behavior_delete, name='behavior_delete'),
+    path('inmates/<int:inmate_pk>/checklist/<str:item>/', views.checklist_toggle, name='checklist_toggle'),
+    path('audit/', views.audit_log, name='audit_log'),
 ]

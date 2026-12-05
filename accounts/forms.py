@@ -2,10 +2,11 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.files.uploadedfile import UploadedFile
 
-from .models import User
+from .models import ProfilePhoto, User
 
 MAX_PHOTO_MB = 2
 ALLOWED_PHOTO_FORMATS = ('JPEG', 'PNG', 'WEBP')
+PHOTO_CONTENT_TYPES = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'WEBP': 'image/webp'}
 
 
 class BootstrapFormMixin:
@@ -54,15 +55,22 @@ class LoginForm(BootstrapFormMixin, AuthenticationForm):
 
 
 class ProfileForm(BootstrapFormMixin, forms.ModelForm):
+    # Not a model field: the picture is saved in its own table (see ProfilePhoto).
+    profile_photo = forms.ImageField(
+        required=False, label='Profile photo', help_text='JPEG, PNG, or WebP, up to 2 MB.'
+    )
+    remove_photo = forms.BooleanField(required=False, label='Remove my current photo')
+
     class Meta:
         model = User
-        fields = ('first_name', 'last_name', 'email', 'contact_number', 'profile_photo')
+        fields = ('first_name', 'last_name', 'email', 'contact_number')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for name in ('first_name', 'last_name', 'email'):
             self.fields[name].required = True
         self.apply_bootstrap()
+        self.fields['remove_photo'].widget.attrs['class'] = 'form-check-input'
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -81,3 +89,20 @@ class ProfileForm(BootstrapFormMixin, forms.ModelForm):
             if image_format not in ALLOWED_PHOTO_FORMATS:
                 raise forms.ValidationError('Photo must be a JPEG, PNG, or WebP image.')
         return photo
+
+    def save(self, commit=True):
+        user = super().save(commit=commit)
+        if commit:
+            photo = self.cleaned_data.get('profile_photo')
+            if isinstance(photo, UploadedFile):
+                photo.seek(0)
+                ProfilePhoto.objects.update_or_create(
+                    user=user,
+                    defaults={
+                        'data': photo.read(),
+                        'content_type': PHOTO_CONTENT_TYPES[photo.image.format],
+                    },
+                )
+            elif self.cleaned_data.get('remove_photo'):
+                ProfilePhoto.objects.filter(user=user).delete()
+        return user
