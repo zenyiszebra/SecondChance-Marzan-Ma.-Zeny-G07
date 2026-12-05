@@ -10,20 +10,25 @@ class UserAdmin(DjangoUserAdmin):
     list_filter = ('role', 'is_active')
     actions = ['deactivate_users']
     fieldsets = DjangoUserAdmin.fieldsets + (
-        ('SecondChance', {'fields': ('role', 'contact_number', 'profile_photo')}),
+        ('SecondChance', {'fields': ('role', 'contact_number')}),
     )
     add_fieldsets = DjangoUserAdmin.add_fieldsets + (
         ('SecondChance', {'fields': ('email', 'role', 'contact_number')}),
     )
 
     def has_delete_permission(self, request, obj=None):
-        """A user who added inmates or stage records must be deactivated, not deleted.
+        """A user who added inmates, stage records, behavior reports or checklist updates must be deactivated, not deleted.
 
         Inmate.created_by and ProgressRecord.recorded_by use on_delete=PROTECT so
         records never lose their owner. Hiding Delete here (instead of showing a
         "cannot delete" error page) gives admins the supported path: Deactivate.
         """
-        if obj is not None and (obj.inmates.exists() or obj.progress_records.exists()):
+        if obj is not None and (
+            obj.inmates.exists()
+            or obj.progress_records.exists()
+            or obj.behavior_reports.exists()
+            or obj.checklist_updates.exists()
+        ):
             return False
         return super().has_delete_permission(request, obj)
 

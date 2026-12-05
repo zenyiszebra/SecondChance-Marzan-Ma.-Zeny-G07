@@ -10,8 +10,8 @@
       </div>
       <div class="card-body">
         <div class="text-center mb-3">
-          {% if user.profile_photo %}
-            <img src="{{ user.profile_photo.url }}" alt="Profile photo" class="rounded-circle" style="width:120px;height:120px;object-fit:cover;">
+          {% if user.has_photo %}
+            <img src="{% url 'accounts:profile_photo' user.pk %}" alt="Profile photo" class="rounded-circle" style="width:120px;height:120px;object-fit:cover;">
           {% else %}
             <div class="rounded-circle bg-secondary d-inline-flex align-items-center justify-content-center text-white fs-1" style="width:120px;height:120px;">{{ user.username|slice:":1"|upper }}</div>
           {% endif %}

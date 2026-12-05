@@ -29,6 +29,26 @@
   <div class="id-barcode" aria-hidden="true"></div>
 </div>
 
+<div class="card shadow-sm mb-4">
+  <div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+      <div>
+        <div class="id-label">Release readiness score</div>
+        <div class="display-5 fw-bold">{{ readiness.score }}<small class="fs-5 text-muted"> / 100</small></div>
+        <span class="badge bg-{{ readiness.tone }}{% if readiness.tone == 'warning' %} text-dark{% endif %}">{{ readiness.label }}</span>
+      </div>
+      <div class="small flex-grow-1" style="min-width:240px">
+        <div class="d-flex justify-content-between"><span>Rehabilitation stages (50%)</span><strong>{{ readiness.stages_done }} of {{ readiness.stage_total }}</strong></div>
+        <div class="d-flex justify-content-between"><span>Release checklist (30%)</span><strong>{{ readiness.checklist_done }} of {{ readiness.checklist_total }}</strong></div>
+        <div class="d-flex justify-content-between"><span>Conduct, last 180 days (20%)</span><strong>{{ readiness.conduct }} / 100</strong></div>
+      </div>
+    </div>
+    <div class="progress mt-3" style="height:12px">
+      <div class="progress-bar bg-{{ readiness.tone }} sc-bar" data-width="{{ readiness.score }}" style="width: {{ readiness.score }}%"></div>
+    </div>
+  </div>
+</div>
+
 <h4 class="mb-1">Rehabilitation pipeline</h4>
 <p class="text-muted">{{ done_count }} of {{ stage_count }} stages completed ({{ inmate.progress_percent }}%). Click a cell door to lift or lower its bars.</p>
 <div class="progress mb-4" style="height:14px">
@@ -63,5 +83,74 @@
       </div>
     </div>
   {% endfor %}
+</div>
+
+<div class="row g-3 mt-2">
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header card-header-sc">Release preparation checklist</div>
+      <ul class="list-group list-group-flush">
+        {% for c in checklist %}
+          <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+            <span>
+              {% if c.row.is_done %}<i class="bi bi-check-circle-fill text-success me-1"></i>{% else %}<i class="bi bi-circle me-1 text-muted"></i>{% endif %}
+              {{ c.label }}
+              {% if c.row.is_done and c.row.completed_on %}<small class="text-muted d-block ms-4">Done {{ c.row.completed_on|date:"M d, Y" }} by {{ c.row.updated_by.username }}</small>{% endif %}
+            </span>
+            {% if can_edit %}
+              <form method="post" action="{% url 'pipeline:checklist_toggle' inmate.pk c.value %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm {% if c.row.is_done %}btn-outline-secondary{% else %}btn-sc{% endif %}">{% if c.row.is_done %}Undo{% else %}Mark done{% endif %}</button>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header card-header-sc d-flex justify-content-between align-items-center">
+        <span>Behavior reports ({{ report_total }})</span>
+        {% if can_edit %}<a class="btn btn-sm btn-sc" href="{% url 'pipeline:behavior_create' inmate.pk %}">Add report</a>{% endif %}
+      </div>
+      <ul class="list-group list-group-flush">
+        {% for r in reports %}
+          <li class="list-group-item">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <span class="badge {% if r.category == 'positive' %}bg-success{% elif r.category == 'incident' %}bg-danger{% else %}bg-secondary{% endif %}">{{ r.get_category_display }}</span>
+                <strong class="ms-1">{{ r.summary }}</strong>
+                <div class="small text-muted">{{ r.report_date|date:"M d, Y" }} &middot; by {{ r.reported_by.username }}</div>
+                {% if r.details %}<div class="small mt-1">{{ r.details|linebreaksbr }}</div>{% endif %}
+              </div>
+              {% if can_edit %}
+                <div class="text-nowrap">
+                  <a class="btn btn-sm btn-outline-secondary" href="{% url 'pipeline:behavior_edit' r.pk %}">Edit</a>
+                  <a class="btn btn-sm btn-outline-danger" href="{% url 'pipeline:behavior_delete' r.pk %}">Delete</a>
+                </div>
+              {% endif %}
+            </div>
+          </li>
+        {% empty %}
+          <li class="list-group-item text-muted">No behavior reports yet.</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="card shadow-sm mt-3">
+  <div class="card-header card-header-sc">Recent history</div>
+  <ul class="list-group list-group-flush small">
+    {% for h in history %}
+      <li class="list-group-item">
+        <strong>{{ h.username }}</strong> {{ h.get_action_display|lower }} {{ h.object_type|lower }} <em>{{ h.object_repr }}</em>{% if h.detail %} ({{ h.detail }}){% endif %}
+        <span class="text-muted float-end">{{ h.created_at|date:"M d, Y H:i" }}</span>
+      </li>
+    {% empty %}
+      <li class="list-group-item text-muted">No history yet.</li>
+    {% endfor %}
+  </ul>
 </div>
 {% endblock %}

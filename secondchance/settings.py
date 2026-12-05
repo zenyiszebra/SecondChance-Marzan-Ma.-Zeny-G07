@@ -1,5 +1,6 @@
 """Django settings for the SecondChance project."""
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -20,13 +21,23 @@ def get_env(name, default=None, required=False):
     return value
 
 
+def get_list(name, default=''):
+    return [item.strip() for item in get_env(name, default).split(',') if item.strip()]
+
+
 SECRET_KEY = get_env('DJANGO_SECRET_KEY', required=True)
 DEBUG = get_env('DJANGO_DEBUG', 'False').lower() == 'true'
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in get_env('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
-    if host.strip()
-]
+RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
+ALLOWED_HOSTS = get_list('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1')
+# Full origins with https://, for example https://secondchance-marzan.onrender.com
+CSRF_TRUSTED_ORIGINS = get_list('DJANGO_CSRF_TRUSTED_ORIGINS')
+
+# Render sets this variable to the site's own host name, so the domain is trusted automatically.
+RENDER_HOST = get_env('RENDER_EXTERNAL_HOSTNAME')
+if RENDER_HOST:
+    ALLOWED_HOSTS.append(RENDER_HOST)
+    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_HOST}')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -41,6 +52,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -95,8 +107,22 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
-MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+STATIC_ROOT = BASE_DIR / 'staticfiles'   # `collectstatic` copies everything here; WhiteNoise serves it
+
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
+
+# Production security. Off while DEBUG is on (local work) and while the tests run.
+# To look at the production-mode site on your own PC over plain http, set DJANGO_FORCE_HTTPS=False.
+FORCE_HTTPS = get_env('DJANGO_FORCE_HTTPS', 'True').lower() == 'true'
+if not DEBUG and not RUNNING_TESTS and FORCE_HTTPS:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')   # the host terminates HTTPS
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
